@@ -176,7 +176,7 @@ class Settings:
     budget_source: dict[str, str] = field(default_factory=dict)
     budget_warnings: list[str] = field(default_factory=list)
     api_key: str | None = None
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     base_url: str = "https://api.deepseek.com"
     db_path: Path = DEFAULT_DB_PATH
     trace_path: Path = DEFAULT_TRACE_PATH
@@ -264,7 +264,7 @@ def load_settings(
         budget_source=budget_sources,
         budget_warnings=budget_warnings,
         api_key=os.getenv("DEEPSEEK_API_KEY"),
-        model_name=os.getenv("MODEL_NAME", "deepseek-chat"),
+        model_name=os.getenv("MODEL_NAME", "deepseek-flash"),
         base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
         db_path=db_path,
         trace_path=trace_path,

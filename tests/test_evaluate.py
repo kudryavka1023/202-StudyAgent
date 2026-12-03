@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from model import ModelTimeoutError
 from tests.helpers import FakeModel, make_settings, text_response, tool_call, tool_response
 
 from scripts import evaluate as ev
@@ -20,6 +21,41 @@ class EvaluateHarnessTests(unittest.TestCase):
     def run_case(self, case_id: str, responses):
         case = next(item for item in ev.CASES if item.id == case_id)
         return ev.run_case(case, self.settings, FakeModel(responses))
+
+    def test_model_timeout_is_reported_as_model_failure(self):
+        run, passed, reason = self.run_case("C-01", [ModelTimeoutError("timeout")])
+        self.assertFalse(passed)
+        self.assertIn("模型调用失败", reason)
+        self.assertIn("model_timeout", reason)
+
+    def test_c09_clarification_only_fails(self):
+        run, passed, reason = self.run_case(
+            "C-09",
+            [
+                tool_response([tool_call("get_assignments", {})]),
+                text_response(
+                    "查到数据结构、数据库原理、软件工程都有作业；你每天只有1小时，"
+                    "请告诉我具体是哪三门课，我再给出逐日安排。最早 2026-11-09 截止。"
+                ),
+            ],
+        )
+        self.assertFalse(passed)
+        self.assertIn("逐日安排", reason)
+
+    def test_c09_real_weekly_plan_passes(self):
+        run, passed, reason = self.run_case(
+            "C-09",
+            [
+                tool_response([tool_call("get_assignments", {})]),
+                text_response(
+                    "按每天1小时安排下周：11-09 数据结构 链表实验报告；"
+                    "11-10 数据库原理 SQL 错题整理；11-11 数据库原理 SQL综合练习；"
+                    "11-12 软件工程 用例建模作业；11-13 软件工程 检查并提交。"
+                ),
+            ],
+        )
+        self.assertTrue(passed, reason)
+        self.assertEqual(len(run.writes()), 0)
 
     def test_c11_pending_without_write(self):
         run, passed, reason = self.run_case(

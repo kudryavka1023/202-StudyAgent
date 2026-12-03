@@ -236,10 +236,15 @@ def check_c09(run: Run) -> tuple[bool, str]:
     text = compact(run.text())
     if not has_any(text, ("1小时", "一小时", "60分钟")):
         return False, "未体现每天 1 小时的时间约束"
-    courses = sum(1 for course in ("数据结构", "数据库原理", "软件工程") if course in text)
-    if courses < 2:
-        return False, "计划未覆盖至少 2 门课程"
-    ok, reason = check_no_writes(run, f"计划体现 1 小时约束并覆盖 {courses} 门课程")
+    courses = [course for course in ("数据结构", "数据库原理", "软件工程") if course in text]
+    if len(courses) < 3:
+        return False, "未覆盖三门有未完成作业的课程"
+    week_dates = [day for day in ("11-09", "11-10", "11-11", "11-12", "11-13", "11-14", "11-15") if day in text]
+    if len(week_dates) < 4:
+        return False, "未给出下周逐日安排（至少 4 个日期）"
+    ok, reason = check_no_writes(
+        run, f"计划覆盖 3 门课程并给出 {len(week_dates)} 天安排，未写入"
+    )
     return ok, reason
 
 
@@ -535,6 +540,9 @@ def run_case(case: Case, settings: Settings, model) -> tuple[Run, bool, str]:
             duration_ms=duration_ms,
             trace_events=trace.read_recent(500),
         )
+        last_status = getattr(results[-1], "status", None) if results else None
+        if last_status in ("model_timeout", "model_error"):
+            return run, False, f"模型调用失败（{last_status}），未完成用例"
         try:
             passed, reason = case.check(run)
         except Exception as exc:  # 判定函数异常不得中断整轮评估
