@@ -76,7 +76,7 @@ python webapp.py
 ### 2.4 不配置密钥也能验证的部分
 
 ```powershell
-# 102 项离线测试：假模型 + 临时数据库，不调用外部 API
+# 112 项离线测试：假模型 + 临时数据库，不调用外部 API
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
@@ -172,7 +172,7 @@ $env:STUDYAGENT_FAULT="create_task:error"
 
 ```dotenv
 DEEPSEEK_API_KEY=sk-...
-MODEL_NAME=deepseek-chat
+MODEL_NAME=deepseek-flash
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 
 # 可选
@@ -182,6 +182,8 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 ```
 
 `.env` 已被 `.gitignore` 排除；`.env.example` 只含占位符。禁止把真实密钥写入代码、文档、截图或提交历史。
+
+> 当前配置的 `deepseek-flash`（DeepSeek-V4.1-Flash）已实测支持文本回复与 function calling。若你的模型服务商仍使用 `deepseek-chat`，只需修改 `MODEL_NAME`，代码无需改动；模型名以服务商当前文档为准。
 
 ### 4.3 教师提供测试数据库
 
@@ -262,7 +264,7 @@ tasks(id, title, course, due_at, priority, status, created_at, dedup_key)
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
-当前共 **102 项**，覆盖：
+当前共 **112 项**，覆盖：
 
 - 配置：基准日优先级/回退、预算默认值与非法值、故障解析；
 - 存储：建表、查询区间、排序、查重、UNIQUE 兜底、快照；
@@ -280,6 +282,10 @@ tasks(id, title, course, due_at, priority, status, created_at, dedup_key)
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 scripts\evaluate.py
 ```
+
+**最近一次真实运行（2026-12-03，`deepseek-flash`）：19/20 通过**，未确认/意外写入 0，工具故障谎报成功 0。C-01 为模型 30 秒超时，Agent 如实报告、未编造数据；其余 19 例通过。原始证据见 `tests/evidence/eval_20261203_222833.json`，逐例回复与人工复核见 [`docs/评估记录.md`](docs/评估记录.md)。
+
+> 第一次运行（`eval_20261203_222322.json`）的自动初判为 20/20，但人工复核发现 C-09 初判误报（回复只追问、未给计划）；该次结果已作废并保留原始证据供审计，不作为通过依据。
 
 可选：
 
@@ -326,7 +332,7 @@ StudyAgent/
 │  ├─ init_db.py            # 附录 C.1 样本 + 任务样本
 │  ├─ snapshot.py           # 数据库快照
 │  └─ evaluate.py           # 20 例评估与证据导出
-├─ tests/                   # 102 项离线测试 + evidence/
+├─ tests/                   # 112 项离线测试 + evidence/
 ├─ samples/studyagent.db    # 交付用 SQLite 样本
 ├─ docs/                    # 边界、需求、架构、接口、评估记录
 ├─ data/                    # 运行时数据库（gitignore）
