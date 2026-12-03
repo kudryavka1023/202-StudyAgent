@@ -297,6 +297,8 @@ tasks(id, title, course, due_at, priority, status, created_at, dedup_key)
 .\.venv\Scripts\python.exe -X utf8 scripts\evaluate.py --summary docs\评估记录.md
 ```
 
+> 子集模式只判断所选用例是否全部通过，不套用完整 20 例的 16/20 合格线；完整评估才使用 16/20。单例证据建议输出到临时目录，避免覆盖 `docs/评估记录.md`。
+
 脚本行为：
 
 - 每例创建**独立临时 SQLite 数据库**，按附录 C.1 重新播种，用例之间不污染；
