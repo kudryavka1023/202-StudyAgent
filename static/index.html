@@ -20,6 +20,7 @@
       <span class="meta-pill" id="metaBudget">预算 —</span>
       <span class="meta-pill" id="metaModel">模型 —</span>
     </div>
+    <button class="ghost-button" id="configBtn" type="button">运行配置</button>
     <button class="ghost-button" id="resetBtn" type="button">重置会话</button>
   </header>
 
@@ -84,6 +85,42 @@
       </div>
     </aside>
   </main>
+
+  <dialog class="config-dialog" id="configDialog" aria-labelledby="configTitle">
+    <form class="config-form" id="configForm">
+      <div class="config-head">
+        <div>
+          <span class="eyebrow">config.json</span>
+          <h2 id="configTitle">运行配置</h2>
+        </div>
+        <button class="icon-button" id="configClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="config-note">保存后写入项目根目录 <code>config.json</code>，重启 Web 服务后生效。API Key 仍在 <code>.env</code>，不会在此页显示或写入。</p>
+      <div class="config-grid">
+        <label>测试基准日
+          <input id="cfgBaseDate" type="date">
+        </label>
+        <label>模型步数上限
+          <input id="cfgModelSteps" type="number" min="1" max="1000" step="1" required>
+        </label>
+        <label>工具调用上限
+          <input id="cfgToolCalls" type="number" min="1" max="1000" step="1" required>
+        </label>
+        <label>会话保留轮数
+          <input id="cfgSessionTurns" type="number" min="1" max="1000" step="1" required>
+        </label>
+        <label>模型超时（秒）
+          <input id="cfgTimeout" type="number" min="1" max="600" step="1" required>
+        </label>
+      </div>
+      <p class="config-hint" id="configHint">基准日留空表示使用系统真实时间；日期敏感用例可能失效。</p>
+      <p class="config-message hidden" id="configMessage" role="status"></p>
+      <div class="config-actions">
+        <button class="ghost-button" id="configCancel" type="button">取消</button>
+        <button class="primary-button" id="configSave" type="submit">保存配置</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast hidden" id="toast" role="alert"></div>
 

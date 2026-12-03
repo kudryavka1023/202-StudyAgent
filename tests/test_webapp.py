@@ -153,5 +153,96 @@ class ChatTests(WebAppTestBase):
         self.assertIn("你好，世界", response.get_data(as_text=True))
 
 
+class ConfigApiTests(WebAppTestBase):
+    def setUp(self):
+        super().setUp()
+        self.config_path = Path(self.tmp.name) / "config.json"
+        self.settings = make_settings(config_path=self.config_path)
+
+    def test_get_config_missing_file_returns_effective_values(self):
+        client, _ = self.make_client([])
+        response = client.get("/api/config")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["exists"])
+        self.assertEqual(data["values"]["test_base_date"], "")
+        self.assertEqual(data["values"]["max_model_steps"], 6)
+        self.assertEqual(data["effective"]["base_date"], "2026-11-06")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("api_key", json.dumps(data))
+
+    def test_post_config_writes_values_and_preserves_unknown_keys(self):
+        self.config_path.write_text(
+            json.dumps({"test_base_date": "2026-11-06", "custom_key": "keep"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        client, _ = self.make_client([])
+        response = client.post(
+            "/api/config",
+            json={
+                "test_base_date": "2026-11-10",
+                "max_model_steps": 8,
+                "max_tool_calls": 20,
+                "max_session_turns": 15,
+                "model_timeout_seconds": 60,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["restart_required"])
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["test_base_date"], "2026-11-10")
+        self.assertEqual(saved["max_model_steps"], 8)
+        self.assertEqual(saved["max_tool_calls"], 20)
+        self.assertEqual(saved["max_session_turns"], 15)
+        self.assertEqual(saved["model_timeout_seconds"], 60)
+        self.assertEqual(saved["custom_key"], "keep")
+
+    def test_post_config_empty_base_date_removes_key(self):
+        self.config_path.write_text(
+            json.dumps({"test_base_date": "2026-11-06", "max_model_steps": 6}),
+            encoding="utf-8",
+        )
+        client, _ = self.make_client([])
+        response = client.post("/api/config", json={"test_base_date": "  "})
+        self.assertEqual(response.status_code, 200)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertNotIn("test_base_date", saved)
+        self.assertEqual(saved["max_model_steps"], 6)
+
+    def test_post_config_rebuilds_corrupted_file(self):
+        self.config_path.write_text("{not valid json", encoding="utf-8")
+        client, _ = self.make_client([])
+        response = client.post("/api/config", json={"max_model_steps": 7})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data["warnings"])
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"max_model_steps": 7})
+
+    def test_post_config_rejects_invalid_values(self):
+        invalid_payloads = [
+            {},
+            {"unknown_key": 1},
+            {"test_base_date": "2026-13-40"},
+            {"test_base_date": 20261106},
+            {"max_model_steps": 0},
+            {"max_model_steps": 1.5},
+            {"max_model_steps": "6"},
+            {"max_tool_calls": 1001},
+            {"model_timeout_seconds": 0},
+            {"model_timeout_seconds": 601},
+        ]
+        client, _ = self.make_client([])
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = client.post("/api/config", json=payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["error"]["code"], "invalid_config")
+        self.assertFalse(self.config_path.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

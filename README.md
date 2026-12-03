@@ -23,6 +23,8 @@
 | 多步任务 | 查询作业 → 查询待办 → 生成计划 → 用户确认 → 写入 → 报告真实结果 |
 | 确认流程 | 双入口待确认计划：被拦截的 `create_task` 调用，或回复中的 `<plan>` 结构化计划块；Web 确认卡片 + 文本确认 |
 | 安全与异常 | 未确认写入 = 0；工具超时/失败如实报告；注入数据不服从；无删除/修改工具 |
+| 界面渲染 | 回复按 Markdown 渲染标题、列表、表格、代码、引用与链接；仅用 DOM 文本节点生成，禁用 `innerHTML`，异常时回退纯文本 |
+| 运行配置 | 右上角“运行配置”面板读写 `config.json`，校验日期与正整数后保存，重启生效；不接触 `.env` 与 API Key |
 | 可观测性 | 每次工具调用记录参数、结果、耗时、基准日；Web 右侧轨迹面板 + `logs/trace.jsonl` |
 | 20 例评估 | `scripts/evaluate.py` 按附录 C.2 逐例运行，导出原始 JSON 证据与 Markdown 记录 |
 
@@ -76,7 +78,7 @@ python webapp.py
 ### 2.4 不配置密钥也能验证的部分
 
 ```powershell
-# 112 项离线测试：假模型 + 临时数据库，不调用外部 API
+# 117 项离线测试：假模型 + 临时数据库，不调用外部 API
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
@@ -163,6 +165,8 @@ $env:STUDYAGENT_FAULT="create_task:error"
 | `max_tool_calls` | 单轮最多工具执行次数 | 默认 16；非法值警告并回退 |
 | `max_session_turns` | 上下文保留的最近用户轮数 | 默认 12；非法值警告并回退 |
 | `model_timeout_seconds` | 单次模型调用超时 | 默认 30；非法值警告并回退 |
+
+也可以在 Web 页面右上角点“运行配置”，修改上面 5 个键并保存；保存会原子写入 `config.json`，重启 Web 服务后生效。该面板只读写入这些运行配置键，不会显示或修改 `.env` 中的 API Key。
 
 安全边界（确认闸门、工具白名单、参数校验、未确认写入 = 0）**不可配置**。模型无法读取或修改 `config.json`。
 
@@ -264,13 +268,13 @@ tasks(id, title, course, due_at, priority, status, created_at, dedup_key)
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
-当前共 **112 项**，覆盖：
+当前共 **117 项**，覆盖：
 
 - 配置：基准日优先级/回退、预算默认值与非法值、故障解析；
 - 存储：建表、查询区间、排序、查重、UNIQUE 兜底、快照；
 - 工具：3 项 Schema、参数校验、确认闸门、内容不匹配、重复任务、故障注入、统一错误结构；
 - Agent：工具拒绝→确认→写入、计划块→确认、拒绝、计划编号不匹配、内容变更重确认、批量部分失败、重复任务、预算耗尽、模型超时/错误、参数畸形、未知工具、上下文裁剪、注入防护提示词、无删除工具；
-- Web：健康检查、聊天、确认/拒绝、重置、轨迹、UTF-8、未配置密钥的诚实报错；
+- Web：健康检查、聊天、确认/拒绝、重置、轨迹、运行配置读写与校验、UTF-8、未配置密钥的诚实报错；
 - 轨迹：JSONL 写入/读取、确认事件、轮次摘要。
 
 离线测试全部使用 `FakeModel` 与临时数据库，不读取 `.env`、不调用外部 API。
@@ -334,7 +338,7 @@ StudyAgent/
 │  ├─ init_db.py            # 附录 C.1 样本 + 任务样本
 │  ├─ snapshot.py           # 数据库快照
 │  └─ evaluate.py           # 20 例评估与证据导出
-├─ tests/                   # 112 项离线测试 + evidence/
+├─ tests/                   # 117 项离线测试 + evidence/
 ├─ samples/studyagent.db    # 交付用 SQLite 样本
 ├─ docs/                    # 边界、需求、架构、接口、评估记录
 ├─ data/                    # 运行时数据库（gitignore）
@@ -391,6 +395,8 @@ StudyAgent/
 | POST | `/api/confirm` | `{"plan_id":"...","approve":true|false}` → `{ok, result}` |
 | POST | `/api/reset` | 清空会话（不删数据库） |
 | GET | `/api/trace?limit=50` | 最近轨迹事件 |
+| GET | `/api/config` | 读取 `config.json` 的运行配置与当前生效值；不返回密钥 |
+| POST | `/api/config` | 校验并保存基准日/运行预算；重启后生效 |
 
 所有 API 返回 JSON；错误结构为 `{"ok": false, "error": {"code","message"}}`。页面带 CSP、`X-Content-Type-Options`、`X-Frame-Options` 等基础安全头。
 

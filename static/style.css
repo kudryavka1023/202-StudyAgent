@@ -275,6 +275,89 @@ button { cursor: pointer; }
   font-size: 13px;
 }
 
+/* Markdown 回复：只由 DOM 文本节点生成，不使用 innerHTML */
+.message-text.markdown { white-space: normal; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p { margin: 0 0 10px; }
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 16px 0 8px;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.markdown h1 { font-size: 21px; }
+.markdown h2 { font-size: 18px; }
+.markdown h3 { font-size: 16px; }
+.markdown h4,
+.markdown h5,
+.markdown h6 { font-size: 14.5px; }
+.markdown ul,
+.markdown ol { margin: 6px 0 11px; padding-left: 23px; }
+.markdown li { margin: 3px 0; }
+.markdown li > p { margin: 0; }
+.markdown li input[type="checkbox"] { margin: 0 4px 0 0; vertical-align: -1px; }
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #eef2fb;
+  color: #2749b8;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.92em;
+}
+.markdown pre {
+  margin: 9px 0 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #1e2536;
+  color: #e6ebf7;
+  overflow-x: auto;
+  white-space: pre;
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 12.5px;
+}
+.markdown blockquote {
+  margin: 9px 0 12px;
+  padding: 7px 12px;
+  border-left: 3px solid #b9c6e5;
+  border-radius: 0 8px 8px 0;
+  background: #f6f8fd;
+  color: #475467;
+}
+.markdown blockquote > :last-child { margin-bottom: 0; }
+.markdown hr {
+  margin: 15px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.markdown a { color: var(--brand); text-decoration-thickness: 1px; }
+.markdown del { color: #98a2b3; }
+.md-table-wrap { margin: 9px 0 12px; overflow-x: auto; }
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 13px;
+}
+.markdown th,
+.markdown td {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+.markdown th { background: #f2f5fc; color: #344054; font-weight: 700; }
+.md-align-left { text-align: left; }
+.md-align-center { text-align: center; }
+.md-align-right { text-align: right; }
+
 .status {
   display: inline-flex;
   align-items: center;
@@ -508,6 +591,104 @@ button { cursor: pointer; }
   font-size: 12.5px;
 }
 
+.config-dialog {
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 24px 70px rgba(23, 32, 51, 0.28);
+  overflow: auto;
+}
+.config-dialog::backdrop {
+  background: rgba(23, 32, 51, 0.42);
+  backdrop-filter: blur(2px);
+}
+.config-form { padding: 22px 24px 20px; }
+.config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.config-head h2 { margin: 2px 0 0; font-size: 21px; letter-spacing: -0.01em; }
+.icon-button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: #667085;
+  font-size: 22px;
+  line-height: 1;
+}
+.icon-button:hover { border-color: #b9c6e5; background: #f8faff; color: var(--ink); }
+.config-note {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.config-note code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #eef2fb;
+  color: #2749b8;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+}
+.config-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 13px 16px;
+  margin-top: 17px;
+}
+.config-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #475467;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.config-grid label:first-child { grid-column: 1 / -1; }
+.config-grid input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #cfd8ea;
+  border-radius: 10px;
+  background: #fbfcff;
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+  transition: 0.15s ease;
+}
+.config-grid input:focus {
+  border-color: #9cb2ef;
+  box-shadow: 0 0 0 3px rgba(47, 91, 234, 0.11);
+}
+.config-hint { margin: 12px 0 0; color: #98a2b3; font-size: 11.5px; }
+.config-message {
+  margin: 12px 0 0;
+  padding: 9px 11px;
+  border: 1px solid #b7c8f5;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: #2749b8;
+  font-size: 12.5px;
+}
+.config-message-ok { border-color: #b7e4cc; background: var(--ok-soft); color: var(--ok); }
+.config-message-warn { border-color: #f5c27a; background: var(--warn-soft); color: var(--warn); }
+.config-message-error { border-color: #f1b7b2; background: var(--danger-soft); color: var(--danger); }
+.config-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 17px;
+}
+
 .toast {
   position: fixed;
   right: 22px;
@@ -529,6 +710,12 @@ button { cursor: pointer; }
 @media (max-width: 1100px) {
   .layout { grid-template-columns: minmax(0, 1fr) 330px; }
   .top-meta { display: none; }
+}
+
+@media (max-width: 560px) {
+  .config-grid { grid-template-columns: 1fr; }
+  .config-grid label:first-child { grid-column: auto; }
+  .config-form { padding: 18px 17px 16px; }
 }
 
 @media (max-width: 860px) {

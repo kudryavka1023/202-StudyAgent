@@ -35,6 +35,244 @@
     return el;
   }
 
+  // ---------- Markdown 渲染：只创建 DOM 文本节点，不使用 innerHTML ----------
+  function mdEl(tag, className) {
+    return h(tag, className);
+  }
+
+  function mdText(text) {
+    return document.createTextNode(text);
+  }
+
+  function safeHref(raw) {
+    try {
+      const url = new URL(raw.trim(), window.location.origin);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function appendInline(parent, text) {
+    const pattern = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|~~[^~]+~~|\[[^\]]+\]\([^)]+\)|\*[^*]+\*|_[^_]+_)/g;
+    let last = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match.index > last) parent.append(mdText(text.slice(last, match.index)));
+      const token = match[0];
+      if (token.startsWith("**") || token.startsWith("__")) {
+        const strong = mdEl("strong");
+        appendInline(strong, token.slice(2, -2));
+        parent.append(strong);
+      } else if (token.startsWith("`")) {
+        const code = mdEl("code");
+        code.textContent = token.slice(1, -1);
+        parent.append(code);
+      } else if (token.startsWith("~~")) {
+        const del = mdEl("del");
+        appendInline(del, token.slice(2, -2));
+        parent.append(del);
+      } else if (token.startsWith("[")) {
+        const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+        const href = link ? safeHref(link[2]) : null;
+        if (link && href) {
+          const anchor = mdEl("a");
+          anchor.href = href;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          appendInline(anchor, link[1]);
+          parent.append(anchor);
+        } else {
+          parent.append(mdText(token));
+        }
+      } else {
+        const em = mdEl("em");
+        appendInline(em, token.slice(1, -1));
+        parent.append(em);
+      }
+      last = pattern.lastIndex;
+    }
+    if (last < text.length) parent.append(mdText(text.slice(last)));
+  }
+
+  function splitTableRow(line) {
+    let text = line.trim();
+    if (text.startsWith("|")) text = text.slice(1);
+    if (text.endsWith("|")) text = text.slice(0, -1);
+    return text.split("|").map((cell) => cell.trim());
+  }
+
+  function renderMarkdown(source) {
+    const root = document.createDocumentFragment();
+    const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+    let index = 0;
+
+    const isHr = (line) => /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
+    const listMatch = (line) => line.match(/^\s{0,3}([-*+]|\d+\.)\s+(.*)$/);
+    const isOrdered = (line) => /^\s{0,3}\d+\.\s+/.test(line);
+
+    const tableStart = (lineIndex) => {
+      if (lineIndex + 1 >= lines.length || !lines[lineIndex].includes("|")) return false;
+      const separator = splitTableRow(lines[lineIndex + 1]);
+      return separator.length > 0 && separator.every((cell) => /^:?-{3,}:?$/.test(cell));
+    };
+
+    const blockStart = (lineIndex) => {
+      const line = lines[lineIndex];
+      if (!line || !line.trim()) return true;
+      if (/^\s*```/.test(line)) return true;
+      if (/^\s{0,3}#{1,6}\s+/.test(line)) return true;
+      if (/^\s{0,3}>\s?/.test(line)) return true;
+      if (isHr(line)) return true;
+      if (tableStart(lineIndex)) return true;
+      if (listMatch(line)) return true;
+      return false;
+    };
+
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+
+      const fence = line.match(/^\s*```(.*)$/);
+      if (fence) {
+        const language = fence[1].trim();
+        const codeLines = [];
+        index += 1;
+        while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+          codeLines.push(lines[index]);
+          index += 1;
+        }
+        if (index < lines.length) index += 1;
+        const pre = mdEl("pre");
+        const code = mdEl("code");
+        if (language) code.dataset.language = language;
+        code.textContent = codeLines.join("\n");
+        pre.append(code);
+        root.append(pre);
+        continue;
+      }
+
+      const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+      if (heading) {
+        const title = mdEl(`h${heading[1].length}`);
+        appendInline(title, heading[2]);
+        root.append(title);
+        index += 1;
+        continue;
+      }
+
+      if (isHr(line)) {
+        root.append(mdEl("hr"));
+        index += 1;
+        continue;
+      }
+
+      if (/^\s{0,3}>\s?/.test(line)) {
+        const quoteLines = [];
+        while (index < lines.length && /^\s{0,3}>\s?/.test(lines[index])) {
+          quoteLines.push(lines[index].replace(/^\s{0,3}>\s?/, ""));
+          index += 1;
+        }
+        const quote = mdEl("blockquote");
+        quote.append(renderMarkdown(quoteLines.join("\n")));
+        root.append(quote);
+        continue;
+      }
+
+      if (tableStart(index)) {
+        const headers = splitTableRow(line);
+        const alignments = splitTableRow(lines[index + 1]).map((cell) => {
+          const left = cell.startsWith(":");
+          const right = cell.endsWith(":");
+          if (left && right) return "center";
+          if (right) return "right";
+          return "left";
+        });
+        index += 2;
+        const table = mdEl("table");
+        const thead = mdEl("thead");
+        const headRow = mdEl("tr");
+        headers.forEach((cell, column) => {
+          const th = mdEl("th", `md-align-${alignments[column] || "left"}`);
+          appendInline(th, cell);
+          headRow.append(th);
+        });
+        thead.append(headRow);
+        table.append(thead);
+
+        const tbody = mdEl("tbody");
+        while (index < lines.length && lines[index].includes("|") && lines[index].trim()) {
+          const cells = splitTableRow(lines[index]);
+          if (cells.length === 1 && cells[0] === "") break;
+          const row = mdEl("tr");
+          headers.forEach((_, column) => {
+            const td = mdEl("td", `md-align-${alignments[column] || "left"}`);
+            appendInline(td, cells[column] || "");
+            row.append(td);
+          });
+          tbody.append(row);
+          index += 1;
+        }
+        table.append(tbody);
+        const wrap = mdEl("div", "md-table-wrap");
+        wrap.append(table);
+        root.append(wrap);
+        continue;
+      }
+
+      if (listMatch(line)) {
+        const ordered = isOrdered(line);
+        const list = mdEl(ordered ? "ol" : "ul", "md-list");
+        while (index < lines.length) {
+          const itemMatch = lines[index].match(/^\s{0,3}([-*+]|\d+\.)\s+(.*)$/);
+          if (!itemMatch || isOrdered(lines[index]) !== ordered) break;
+          const item = mdEl("li");
+          let content = itemMatch[2];
+          const task = content.match(/^\[([ xX])\]\s+(.*)$/);
+          if (task) {
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.disabled = true;
+            checkbox.checked = task[1].toLowerCase() === "x";
+            item.append(checkbox, mdText(" "));
+            content = task[2];
+          }
+          appendInline(item, content);
+          list.append(item);
+          index += 1;
+          while (index < lines.length && /^\s{2,}\S/.test(lines[index]) && !listMatch(lines[index])) {
+            item.append(mdEl("br"));
+            appendInline(item, lines[index].trim());
+            index += 1;
+          }
+        }
+        root.append(list);
+        continue;
+      }
+
+      const paragraphLines = [];
+      while (index < lines.length && !blockStart(index)) {
+        paragraphLines.push(lines[index].trim());
+        index += 1;
+      }
+      if (!paragraphLines.length) {
+        index += 1;
+        continue;
+      }
+      const paragraph = mdEl("p");
+      paragraphLines.forEach((lineText, lineIndex) => {
+        if (lineIndex) paragraph.append(mdEl("br"));
+        appendInline(paragraph, lineText);
+      });
+      root.append(paragraph);
+    }
+
+    return root;
+  }
+
   function badge(status) {
     const info = STATUS[status] || { label: status || "未知", tone: "muted" };
     return h("span", `status status-${info.tone}`, info.label);
@@ -124,7 +362,13 @@
     const head = h("div", "message-head");
     head.append(h("span", "message-author", "StudyAgent"), badge(result.status));
     head.append(h("span", "message-time", timeLabel(new Date().toISOString())));
-    const body = h("div", "message-text", result.reply || "（无回复）");
+    const body = h("div", "message-text markdown");
+    try {
+      body.append(renderMarkdown(result.reply || "（无回复）"));
+    } catch (error) {
+      console.warn("Markdown 渲染失败，回退为纯文本", error);
+      body.textContent = result.reply || "（无回复）";
+    }
     article.append(head, body);
 
     if (Array.isArray(result.writes) && result.writes.length) {
@@ -331,6 +575,80 @@
     }
   }
 
+  // ---------- 运行配置面板：读写 config.json（不接触 .env） ----------
+  const configDialog = $("configDialog");
+  const configForm = $("configForm");
+  const configMessage = $("configMessage");
+
+  function setConfigMessage(text, tone = "info") {
+    configMessage.textContent = text;
+    configMessage.className = `config-message config-message-${tone}`;
+  }
+
+  async function openConfig() {
+    if (configDialog.open) return;
+    configMessage.textContent = "";
+    configMessage.className = "config-message hidden";
+    if (typeof configDialog.showModal === "function") configDialog.showModal();
+    else configDialog.setAttribute("open", "");
+    setConfigMessage("正在读取配置…", "info");
+    try {
+      const data = await api("/api/config");
+      const values = data.values || {};
+      $("cfgBaseDate").value = values.test_base_date || "";
+      $("cfgModelSteps").value = values.max_model_steps ?? 6;
+      $("cfgToolCalls").value = values.max_tool_calls ?? 16;
+      $("cfgSessionTurns").value = values.max_session_turns ?? 12;
+      $("cfgTimeout").value = values.model_timeout_seconds ?? 30;
+      const sourceLabel = { config: "config.json", system: "系统时间", system_fallback: "系统时间（配置非法）" }[
+        data.effective?.base_date_source
+      ] || data.effective?.base_date_source || "未知";
+      $("configHint").textContent =
+        `当前生效基准日 ${data.effective?.base_date || "—"}（来源：${sourceLabel}）。留空表示使用系统真实时间，日期敏感用例可能失效。`;
+      if (Array.isArray(data.warnings) && data.warnings.length) {
+        setConfigMessage(data.warnings.join("  "), "warn");
+      } else {
+        configMessage.textContent = "";
+        configMessage.className = "config-message hidden";
+      }
+    } catch (error) {
+      setConfigMessage(`读取配置失败：${error.message}`, "error");
+    }
+  }
+
+  async function saveConfig(event) {
+    event.preventDefault();
+    const saveBtn = $("configSave");
+    const payload = {
+      test_base_date: $("cfgBaseDate").value.trim(),
+      max_model_steps: Number($("cfgModelSteps").value),
+      max_tool_calls: Number($("cfgToolCalls").value),
+      max_session_turns: Number($("cfgSessionTurns").value),
+      model_timeout_seconds: Number($("cfgTimeout").value),
+    };
+    if (!configForm.reportValidity()) return;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "保存中…";
+    try {
+      const data = await api("/api/config", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setConfigMessage(data.message || "配置已保存，重启服务后生效。", "ok");
+      toast("运行配置已保存，重启 Web 服务后生效", "info");
+    } catch (error) {
+      setConfigMessage(`保存失败：${error.message}`, "error");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "保存配置";
+    }
+  }
+
+  function closeConfig() {
+    if (typeof configDialog.close === "function") configDialog.close();
+    else configDialog.removeAttribute("open");
+  }
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     sendMessage();
@@ -347,6 +665,13 @@
   cancelBtn.addEventListener("click", () => confirmPlan(false));
   $("resetBtn").addEventListener("click", resetSession);
   $("refreshTrace").addEventListener("click", loadTrace);
+  $("configBtn").addEventListener("click", openConfig);
+  $("configClose").addEventListener("click", closeConfig);
+  $("configCancel").addEventListener("click", closeConfig);
+  configForm.addEventListener("submit", saveConfig);
+  configDialog.addEventListener("click", (event) => {
+    if (event.target === configDialog) closeConfig();
+  });
 
   document.querySelectorAll(".example").forEach((button) => {
     button.addEventListener("click", () => {
