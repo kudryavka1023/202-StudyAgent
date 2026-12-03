@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StudyAgent · 智能学习助理</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">S</div>
+      <div>
+        <h1>StudyAgent</h1>
+        <p>课程作业 · 待办任务 · 学习计划</p>
+      </div>
+    </div>
+    <div class="top-meta" id="topMeta" aria-live="polite">
+      <span class="meta-pill" id="metaDate">加载中…</span>
+      <span class="meta-pill" id="metaBudget">预算 —</span>
+      <span class="meta-pill" id="metaModel">模型 —</span>
+    </div>
+    <button class="ghost-button" id="resetBtn" type="button">重置会话</button>
+  </header>
+
+  <div class="warning-bar hidden" id="warningBar" role="status"></div>
+
+  <main class="layout">
+    <section class="chat-panel" aria-label="聊天">
+      <div class="messages" id="messages" aria-live="polite">
+        <div class="welcome">
+          <h2>今天想先处理哪门课？</h2>
+          <p>我可以查询作业与待办、结合截止日期和可用时间生成计划；写入数据库前一定会先征求你的确认。</p>
+          <div class="examples">
+            <button class="example" type="button" data-prompt="我下周有三门课的作业，帮我查看截止日期，结合我每天能学习2小时的时间制定计划。">下周作业 + 每天 2 小时计划</button>
+            <button class="example" type="button" data-prompt="查看我已有的全部待办，并标出优先级高的。">查看待办与优先级</button>
+            <button class="example" type="button" data-prompt="为软件工程作业创建待办。">创建待办（会先确认）</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="pending-card hidden" id="pendingCard" aria-label="待确认计划">
+        <div class="pending-head">
+          <div>
+            <span class="eyebrow">待确认计划</span>
+            <h2 id="pendingTitle">尚未写入数据库</h2>
+          </div>
+          <span class="plan-id" id="pendingPlanId"></span>
+        </div>
+        <p class="pending-note">请核对标题、课程、截止日期与优先级。只有点击“确认创建”或明确回复确认后，系统才会调用写入工具。</p>
+        <div class="table-wrap">
+          <table class="pending-table">
+            <thead>
+              <tr><th>标题</th><th>课程</th><th>截止日期</th><th>优先级</th></tr>
+            </thead>
+            <tbody id="pendingRows"></tbody>
+          </table>
+        </div>
+        <div class="pending-actions">
+          <button class="primary-button" id="confirmBtn" type="button">确认创建</button>
+          <button class="danger-button" id="cancelBtn" type="button">取消</button>
+        </div>
+      </section>
+
+      <form class="composer" id="chatForm">
+        <label class="sr-only" for="input">输入消息</label>
+        <textarea id="input" rows="2" maxlength="8000" placeholder="例如：帮我看看下周有哪些作业到期，再安排一个学习计划…"></textarea>
+        <button class="primary-button send-button" id="sendBtn" type="submit">发送</button>
+      </form>
+      <p class="hint">Enter 发送 · Shift + Enter 换行 · 写入操作必须确认 · 会话仅存于内存</p>
+    </section>
+
+    <aside class="trace-panel" aria-label="执行轨迹">
+      <div class="trace-head">
+        <div>
+          <span class="eyebrow">可观测性</span>
+          <h2>执行轨迹</h2>
+        </div>
+        <button class="ghost-button small" id="refreshTrace" type="button">刷新</button>
+      </div>
+      <p class="trace-note">每次工具调用的参数、结果与耗时；答辩时可据此解释 Agent 的真实执行过程。</p>
+      <div class="trace-list" id="traceList">
+        <p class="empty-state">还没有工具调用。</p>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast hidden" id="toast" role="alert"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

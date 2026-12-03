@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import FakeModel, make_settings, make_temp_store, text_response, tool_call, tool_response
+
+from config import Settings
+from model import UnavailableModel
+from trace import TraceLogger
+from webapp import create_app
+
+TASK = {"title": "完成软件工程用例建模作业", "course": "软件工程", "due_at": "2026-11-13", "priority": "high"}
+
+
+def plan_text(*tasks: dict) -> str:
+    return "计划如下：<plan>" + json.dumps(list(tasks), ensure_ascii=False) + "</plan>"
+
+
+class WebAppTestBase(unittest.TestCase):
+    def setUp(self):
+        self.store = make_temp_store(self)
+        self.settings = make_settings()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.trace = TraceLogger(Path(self.tmp.name) / "trace.jsonl")
+
+    def make_client(self, responses, settings=None, model=None):
+        model = model or FakeModel(responses)
+        app = create_app(settings or self.settings, self.store, model, self.trace)
+        app.config.update(TESTING=True)
+        return app.test_client(), app
+
+
+class HealthAndStaticTests(WebAppTestBase):
+    def test_health(self):
+        client, _ = self.make_client([])
+        response = client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["base_date"], "2026-11-06")
+        self.assertEqual(data["counts"], {"assignments": 4, "tasks": 3})
+        self.assertTrue(data["model_configured"])
+        self.assertNotIn("api_key", json.dumps(data))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_index_page(self):
+        client, _ = self.make_client([])
+        response = client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("StudyAgent", response.get_data(as_text=True))
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertIn("default-src", response.headers["Content-Security-Policy"])
+
+    def test_unknown_api_returns_json_404(self):
+        client, _ = self.make_client([])
+        response = client.get("/api/nope")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.get_json()["error"]["code"], "not_found")
+
+
+class ChatTests(WebAppTestBase):
+    def test_empty_message_rejected(self):
+        client, _ = self.make_client([])
+        response = client.post("/api/chat", json={"message": "  "})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"]["code"], "bad_request")
+
+    def test_chat_plan_then_confirm_writes(self):
+        responses = [
+            text_response(plan_text(TASK)),
+            tool_response([tool_call("create_task", TASK)]),
+            text_response("已创建任务。"),
+        ]
+        client, _ = self.make_client(responses)
+        response = client.post("/api/chat", json={"message": "帮我创建待办"})
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()["result"]
+        self.assertEqual(result["status"], "confirmation_required")
+        plan_id = result["plan_id"]
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+        confirm = client.post("/api/confirm", json={"plan_id": plan_id, "approve": True})
+        self.assertEqual(confirm.status_code, 200)
+        payload = confirm.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(payload["result"]["writes"]), 1)
+        self.assertEqual(self.store.counts()["tasks"], 4)
+        self.assertIsNone(payload["result"]["pending"])
+
+    def test_confirm_reject_does_not_write(self):
+        client, _ = self.make_client([text_response(plan_text(TASK))])
+        first = client.post("/api/chat", json={"message": "帮我创建待办"}).get_json()["result"]
+        response = client.post("/api/confirm", json={"plan_id": first["plan_id"], "approve": False})
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "cancelled")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_confirm_wrong_plan_id(self):
+        client, _ = self.make_client([text_response(plan_text(TASK))])
+        first = client.post("/api/chat", json={"message": "帮我创建待办"}).get_json()["result"]
+        response = client.post("/api/confirm", json={"plan_id": "deadbeef0000", "approve": True})
+        payload = response.get_json()
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "plan_mismatch")
+
+    def test_confirm_invalid_body(self):
+        client, _ = self.make_client([])
+        response = client.post("/api/confirm", json={"plan_id": "x", "approve": "yes"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"]["code"], "bad_request")
+
+    def test_reset_clears_session_not_database(self):
+        client, _ = self.make_client([text_response(plan_text(TASK))])
+        client.post("/api/chat", json={"message": "帮我创建待办"})
+        health = client.get("/api/health").get_json()
+        self.assertIsNotNone(health["session"]["pending"])
+        response = client.post("/api/reset", json={})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["ok"])
+        health = client.get("/api/health").get_json()
+        self.assertIsNone(health["session"]["pending"])
+        self.assertEqual(health["counts"]["tasks"], 3)
+
+    def test_trace_endpoint_has_tool_events(self):
+        responses = [tool_response([tool_call("get_tasks", {})]), text_response("查询完成。")]
+        client, _ = self.make_client(responses)
+        client.post("/api/chat", json={"message": "查看待办"})
+        data = client.get("/api/trace?limit=20").get_json()
+        self.assertTrue(data["ok"])
+        events = [item["event"] for item in data["events"]]
+        self.assertIn("tool_call", events)
+        self.assertIn("turn_summary", events)
+
+    def test_model_not_configured_returns_honest_error(self):
+        settings = make_settings(api_key="")
+        client, _ = self.make_client([], settings=settings, model=UnavailableModel())
+        health = client.get("/api/health").get_json()
+        self.assertFalse(health["model_configured"])
+        response = client.post("/api/chat", json={"message": "查看待办"})
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()["result"]
+        self.assertEqual(result["status"], "model_error")
+        self.assertIn("DEEPSEEK_API_KEY", result["reply"])
+
+    def test_chat_json_is_utf8(self):
+        client, _ = self.make_client([text_response("你好，世界")])
+        response = client.post("/api/chat", json={"message": "你好"})
+        self.assertIn("你好，世界", response.get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    unittest.main()
