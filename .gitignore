@@ -11,7 +11,7 @@ data/
 *.sqlite3-journal
 
 # ===== 运行时日志 =====
-# 执行日志运行时产生；20 例测试证据导出到 docs/ 或 tests/ 后提交
+# 执行日志运行时产生；评估证据导出到 tests/evidence/ 与 docs/评估记录.md（均纳入提交）
 logs/
 
 # ===== Python 缓存与构建产物 =====
