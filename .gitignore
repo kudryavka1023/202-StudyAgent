@@ -1,0 +1,45 @@
+# ===== 密钥与本地配置（课程红线：不入仓库、不上传）=====
+.env
+.env.*
+!.env.example
+
+# ===== 运行时数据 =====
+# 运行时数据库放在 data/（参考示例约定）；
+# 交付用的数据库样本由初始化脚本生成，或放在 samples/ 下提交，不受此规则影响
+data/
+*.db-journal
+*.sqlite3-journal
+
+# ===== 运行时日志 =====
+# 执行日志运行时产生；20 例测试证据导出到 docs/ 或 tests/ 后提交
+logs/
+
+# ===== Python 缓存与构建产物 =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+
+# ===== 前端依赖（若 Web 界面引入）=====
+node_modules/
+
+# ===== IDE / 编辑器 =====
+.idea/
+.vscode/
+*.swp
+
+# ===== 操作系统 =====
+.DS_Store
+Thumbs.db
+desktop.ini
