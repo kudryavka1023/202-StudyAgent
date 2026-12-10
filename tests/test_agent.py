@@ -213,6 +213,117 @@ class ConfirmationFlowTests(AgentTestBase):
         self.assertEqual(self.store.counts()["tasks"], 4)
 
 
+class ManualPendingTests(AgentTestBase):
+    DRAFT = {"title": "复习线性代数", "course": "线性代数"}
+    FILLED = {
+        "title": "复习线性代数",
+        "course": "线性代数",
+        "due_at": "2026-11-13",
+        "priority": "normal",
+    }
+
+    def test_manual_pending_task_does_not_call_model_or_write(self):
+        agent, model = self.make_agent([])
+        result = agent.create_pending_task(TASK)
+        self.assertEqual(result.status, "confirmation_required")
+        self.assertEqual(result.pending["source"], "manual_form")
+        self.assertFalse(result.pending["draft"])
+        self.assertEqual(result.pending["count"], 1)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+    def test_draft_task_requires_fill_before_confirm(self):
+        agent, model = self.make_agent(
+            [
+                tool_response([tool_call("create_task", self.FILLED)]),
+                text_response("已创建任务。"),
+            ]
+        )
+        created = agent.create_pending_task(self.DRAFT)
+        self.assertEqual(created.status, "draft_incomplete")
+        self.assertTrue(created.pending["draft"])
+        self.assertEqual(created.pending["tasks"][0]["due_at"], "")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+        incomplete = agent.confirm_plan(created.plan_id, True)
+        self.assertEqual(incomplete.status, "draft_incomplete")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+        confirmed = agent.confirm_plan(created.plan_id, True, tasks=[self.FILLED])
+        self.assertEqual(confirmed.status, "ok")
+        self.assertEqual(len(confirmed.writes), 1)
+        self.assertEqual(self.store.counts()["tasks"], 4)
+        self.assertIsNone(confirmed.pending)
+        self.assertIn("用户已确认", model.calls[0][0]["content"])
+
+    def test_text_confirmation_rejected_for_draft_plan(self):
+        agent, model = self.make_agent([])
+        created = agent.create_pending_task(self.DRAFT)
+        result = agent.run_turn("确认创建")
+        self.assertEqual(result.status, "draft_incomplete")
+        self.assertIsNotNone(result.pending)
+        self.assertTrue(result.pending["draft"])
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+    def test_editing_pending_task_uses_new_values(self):
+        edited = dict(TASK, due_at="2026-11-14", priority="low")
+        agent, model = self.make_agent(
+            [
+                tool_response([tool_call("create_task", edited)]),
+                text_response("已创建任务。"),
+            ]
+        )
+        created = agent.create_pending_task(TASK)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+        confirmed = agent.confirm_plan(created.plan_id, True, tasks=[edited])
+        self.assertEqual(confirmed.status, "ok")
+        self.assertEqual(len(confirmed.writes), 1)
+        self.assertEqual(confirmed.writes[0]["due_at"], "2026-11-14")
+        self.assertEqual(confirmed.writes[0]["priority"], "low")
+        self.assertEqual(self.store.counts()["tasks"], 4)
+        self.assertIn('"due_at": "2026-11-14"', model.calls[0][0]["content"])
+
+    def test_edit_cannot_change_title_or_course(self):
+        agent, model = self.make_agent([])
+        created = agent.create_pending_task(TASK)
+        changed = dict(TASK, title="被篡改的标题")
+        result = agent.confirm_plan(created.plan_id, True, tasks=[changed])
+        self.assertEqual(result.status, "bad_request")
+        self.assertIsNotNone(result.pending)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+    def test_edit_validation_failure_keeps_pending_without_write(self):
+        agent, model = self.make_agent([])
+        created = agent.create_pending_task(TASK)
+        bad = dict(TASK, due_at="2026-02-30")
+        result = agent.confirm_plan(created.plan_id, True, tasks=[bad])
+        self.assertEqual(result.status, "bad_request")
+        self.assertIsNotNone(result.pending)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+    def test_manual_draft_rejects_missing_title(self):
+        agent, model = self.make_agent([])
+        result = agent.create_pending_task({"course": "线性代数"})
+        self.assertEqual(result.status, "bad_request")
+        self.assertIsNone(agent.state()["pending"])
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+    def test_cancel_manual_pending_does_not_write(self):
+        agent, model = self.make_agent([])
+        created = agent.create_pending_task(self.DRAFT)
+        result = agent.confirm_plan(created.plan_id, False)
+        self.assertEqual(result.status, "cancelled")
+        self.assertIsNone(result.pending)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+        self.assertEqual(len(model.calls), 0)
+
+
 class FallbackTests(AgentTestBase):
     def test_pure_text_plan_then_affirm_does_not_write(self):
         responses = [

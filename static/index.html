@@ -20,6 +20,7 @@
       <span class="meta-pill" id="metaBudget">预算 —</span>
       <span class="meta-pill" id="metaModel">模型 —</span>
     </div>
+    <button class="ghost-button" id="newTaskBtn" type="button">新建待办</button>
     <button class="ghost-button" id="configBtn" type="button">运行配置</button>
     <button class="ghost-button" id="resetBtn" type="button">重置会话</button>
   </header>
@@ -36,6 +37,7 @@
             <button class="example" type="button" data-prompt="我下周有三门课的作业，帮我查看截止日期，结合我每天能学习2小时的时间制定计划。">下周作业 + 每天 2 小时计划</button>
             <button class="example" type="button" data-prompt="查看我已有的全部待办，并标出优先级高的。">查看待办与优先级</button>
             <button class="example" type="button" data-prompt="为软件工程作业创建待办。">创建待办（会先确认）</button>
+            <button class="example" type="button" data-action="new-task">新建待办（自己选日期/优先级）</button>
           </div>
         </div>
       </div>
@@ -48,7 +50,7 @@
           </div>
           <span class="plan-id" id="pendingPlanId"></span>
         </div>
-        <p class="pending-note">请核对标题、课程、截止日期与优先级。只有点击“确认创建”或明确回复确认后，系统才会调用写入工具。</p>
+        <p class="pending-note" id="pendingNote">请核对标题、课程、截止日期与优先级；日期和优先级可直接在下方修改。只有点击“确认创建”或明确回复确认后，系统才会调用写入工具。</p>
         <div class="table-wrap">
           <table class="pending-table">
             <thead>
@@ -85,6 +87,43 @@
       </div>
     </aside>
   </main>
+
+  <dialog class="task-dialog" id="taskDialog" aria-labelledby="taskDialogTitle">
+    <form class="task-form" id="taskForm">
+      <div class="task-head">
+        <div>
+          <span class="eyebrow">手动创建</span>
+          <h2 id="taskDialogTitle">新建待办</h2>
+        </div>
+        <button class="icon-button" id="taskClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="task-note">截止日期和优先级可以先空着，提交后在待确认卡片里选择；只有点击“确认创建”才会写入数据库。</p>
+      <div class="task-grid">
+        <label>任务标题
+          <input id="taskTitleInput" type="text" maxlength="100" placeholder="例如：复习链表与栈" required>
+        </label>
+        <label>所属课程
+          <input id="taskCourseInput" type="text" maxlength="50" placeholder="例如：数据结构" required>
+        </label>
+        <label>截止日期（可稍后选）
+          <input id="taskDueInput" type="date">
+        </label>
+        <label>优先级（可稍后选）
+          <select id="taskPriorityInput">
+            <option value="">稍后选择</option>
+            <option value="high">高</option>
+            <option value="normal">中</option>
+            <option value="low">低</option>
+          </select>
+        </label>
+      </div>
+      <p class="task-message hidden" id="taskMessage" role="status"></p>
+      <div class="task-actions">
+        <button class="ghost-button" id="taskCancel" type="button">取消</button>
+        <button class="primary-button" id="taskSubmit" type="submit">生成待确认</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="config-dialog" id="configDialog" aria-labelledby="configTitle">
     <form class="config-form" id="configForm">

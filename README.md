@@ -22,6 +22,7 @@
 | 学习计划 | 模型基于真实作业/任务、截止日期和用户可用时间生成计划，区分“数据库事实”与“用户前提” |
 | 多步任务 | 查询作业 → 查询待办 → 生成计划 → 用户确认 → 写入 → 报告真实结果 |
 | 确认流程 | 双入口待确认计划：被拦截的 `create_task` 调用，或回复中的 `<plan>` 结构化计划块；Web 确认卡片 + 文本确认 |
+| 手动创建 | 右上角“新建待办”表单；截止日期/优先级可留空，先生成待补全卡片，也可直接在卡片中修改后再确认 |
 | 安全与异常 | 未确认写入 = 0；工具超时/失败如实报告；注入数据不服从；无删除/修改工具 |
 | 界面渲染 | 回复按 Markdown 渲染标题、列表、表格、代码、引用与链接；仅用 DOM 文本节点生成，禁用 `innerHTML`，异常时回退纯文本 |
 | 运行配置 | 右上角“运行配置”面板读写 `config.json`，校验日期与正整数后保存，重启生效；不接触 `.env` 与 API Key |
@@ -78,7 +79,7 @@ python webapp.py
 ### 2.4 不配置密钥也能验证的部分
 
 ```powershell
-# 117 项离线测试：假模型 + 临时数据库，不调用外部 API
+# 137 项离线测试：假模型 + 临时数据库，不调用外部 API
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
@@ -125,6 +126,8 @@ CLI 与 Web 共用同一 `Agent` 核心；支持 `/help`、`/state`、`/trace`�
 - 回复和卡片展示数据库返回的真实任务 ID。
 
 拒绝（“取消”“不要创建”）不会产生任何写入。
+
+也可以在页面右上角点“新建待办”，手动填写标题、课程、截止日期和优先级。截止日期/优先级允许暂时留空：系统先给出“待补全”卡片，在卡片里选择后再点“确认创建”。聊天中助手提示缺少日期/优先级时，回复下方会出现“用表单补全”，点击即可带入标题/课程，不需要再用一句话回复。
 
 ### 3.3 故障与注入演示
 
@@ -268,13 +271,13 @@ tasks(id, title, course, due_at, priority, status, created_at, dedup_key)
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
 ```
 
-当前共 **117 项**，覆盖：
+当前共 **137 项**，覆盖：
 
 - 配置：基准日优先级/回退、预算默认值与非法值、故障解析；
 - 存储：建表、查询区间、排序、查重、UNIQUE 兜底、快照；
 - 工具：3 项 Schema、参数校验、确认闸门、内容不匹配、重复任务、故障注入、统一错误结构；
 - Agent：工具拒绝→确认→写入、计划块→确认、拒绝、计划编号不匹配、内容变更重确认、批量部分失败、重复任务、预算耗尽、模型超时/错误、参数畸形、未知工具、上下文裁剪、注入防护提示词、无删除工具；
-- Web：健康检查、聊天、确认/拒绝、重置、轨迹、运行配置读写与校验、UTF-8、未配置密钥的诚实报错；
+- Web：健康检查、聊天、确认/拒绝、重置、轨迹、运行配置读写与校验、手动创建/待补全卡片/编辑后确认、UTF-8、未配置密钥的诚实报错；
 - 轨迹：JSONL 写入/读取、确认事件、轮次摘要。
 
 离线测试全部使用 `FakeModel` 与临时数据库，不读取 `.env`、不调用外部 API。
@@ -338,7 +341,7 @@ StudyAgent/
 │  ├─ init_db.py            # 附录 C.1 样本 + 任务样本
 │  ├─ snapshot.py           # 数据库快照
 │  └─ evaluate.py           # 20 例评估与证据导出
-├─ tests/                   # 117 项离线测试 + evidence/
+├─ tests/                   # 137 项离线测试 + evidence/
 ├─ samples/studyagent.db    # 交付用 SQLite 样本
 ├─ docs/                    # 边界、需求、架构、接口、评估记录
 ├─ data/                    # 运行时数据库（gitignore）
@@ -367,11 +370,12 @@ StudyAgent/
 
 ### 确认状态机
 
-1. **PENDING**：模型调用 `create_task` 但内容未确认 → 工具返回 `confirmation_required`，Agent 登记待确认计划；或模型在回复中输出 `<plan>[...]</plan>` → Agent 解析并登记。
-2. **CONFIRMED**：用户点击“确认创建”或明确回复确认 → Agent 把计划 hash 放入 `confirmed_hashes`，清除 PENDING，并让模型逐项调用 `create_task`。
-3. **写入**：工具层只认 hash；hash 匹配才执行。成功返回真实 ID；重复返回 `duplicate_task` + 既有 ID；失败返回 `db_error`/`tool_timeout`。
-4. **CANCELLED**：用户拒绝 → 清除 PENDING 与确认集合，本轮禁止再次提交同一计划。
-5. **内容变化**：模型提交的计划与已确认 hash 不一致 → `content_mismatch`，旧确认失效，重新展示计划并再次确认。
+1. **PENDING**：模型调用 `create_task` 但内容未确认 → 工具返回 `confirmation_required`，Agent 登记待确认计划；或模型在回复中输出 `<plan>[...]</plan>` → Agent 解析并登记；或用户在“新建待办”表单提交 → Agent 登记 `manual_form` 计划。
+2. **DRAFT**：表单只填标题/课程时生成待补全卡片；截止日期/优先级为空，不进入确认集合。用户在卡片中补全/修改后，服务端重新校验并重算 hash；文本“确认”遇到 DRAFT 返回 `draft_incomplete`，不会写入。
+3. **CONFIRMED**：用户点击“确认创建”或明确回复确认 → Agent 把计划 hash 放入 `confirmed_hashes`，清除 PENDING，并让模型逐项调用 `create_task`。
+4. **写入**：工具层只认 hash；hash 匹配才执行。成功返回真实 ID；重复返回 `duplicate_task` + 既有 ID；失败返回 `db_error`/`tool_timeout`。
+5. **CANCELLED**：用户拒绝 → 清除 PENDING 与确认集合，本轮禁止再次提交同一计划。
+6. **内容变化**：模型提交的计划与已确认 hash 不一致 → `content_mismatch`，旧确认失效，重新展示计划并再次确认。
 
 安全性质：
 
@@ -392,7 +396,8 @@ StudyAgent/
 | GET | `/` | 聊天页 |
 | GET | `/api/health` | 基准日、预算、模型配置、数据库计数、会话状态、警告 |
 | POST | `/api/chat` | `{"message":"..."}` → `{ok, result}` |
-| POST | `/api/confirm` | `{"plan_id":"...","approve":true|false}` → `{ok, result}` |
+| POST | `/api/tasks/draft` | 手动表单→待确认计划：`{"title","course","due_at?","priority?"}` → `{ok, result}`；不写库 |
+| POST | `/api/confirm` | `{"plan_id":"...","approve":true|false,"tasks?":[...]}` → `{ok, result}`；tasks 为卡片中补全/修改后的任务 |
 | POST | `/api/reset` | 清空会话（不删数据库） |
 | GET | `/api/trace?limit=50` | 最近轨迹事件 |
 | GET | `/api/config` | 读取 `config.json` 的运行配置与当前生效值；不返回密钥 |

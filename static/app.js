@@ -13,9 +13,10 @@
     plan_mismatch: { label: "计划不匹配", tone: "danger" },
     no_pending: { label: "无待确认计划", tone: "muted" },
     bad_request: { label: "请求错误", tone: "danger" },
+    draft_incomplete: { label: "待补全", tone: "warn" },
   };
 
-  const state = { pending: null, busy: false };
+  const state = { pending: null, busy: false, taskPrefill: null };
   const $ = (id) => document.getElementById(id);
   const messages = $("messages");
   const input = $("input");
@@ -357,6 +358,29 @@
     scrollToBottom();
   }
 
+  function looksLikeTaskClarification(result) {
+    if (!result || result.pending || (result.writes && result.writes.length)) return false;
+    const reply = String(result.reply || "");
+    return (
+      /(截止日期|截止日|什么时候|哪天)/.test(reply) &&
+      /优先级/.test(reply) &&
+      /(创建|待办|任务)/.test(reply)
+    );
+  }
+
+  function parseTaskDraft(reply) {
+    const grab = (label) => {
+      const match = String(reply || "").match(new RegExp(`${label}[：:]\\s*([^\\n]+)`));
+      return match ? match[1].replace(/\*\*/g, "").trim() : "";
+    };
+    const priorityRaw = grab("优先级").toLowerCase();
+    let priority = "";
+    if (priorityRaw.includes("high") || priorityRaw.includes("高")) priority = "high";
+    else if (priorityRaw.includes("normal") || priorityRaw.includes("中") || priorityRaw.includes("正常")) priority = "normal";
+    else if (priorityRaw.includes("low") || priorityRaw.includes("低")) priority = "low";
+    return { title: grab("标题"), course: grab("课程"), priority };
+  }
+
   function addAssistantMessage(result) {
     const article = h("article", "message message-assistant");
     const head = h("div", "message-head");
@@ -370,6 +394,13 @@
       body.textContent = result.reply || "（无回复）";
     }
     article.append(head, body);
+
+    if (looksLikeTaskClarification(result)) {
+      const fill = h("button", "ghost-button small fill-task-button", "用表单补全");
+      fill.type = "button";
+      fill.addEventListener("click", () => openTaskDialog(parseTaskDraft(result.reply)));
+      article.append(fill);
+    }
 
     if (Array.isArray(result.writes) && result.writes.length) {
       const box = h("div", "write-box");
@@ -419,24 +450,73 @@
     state.pending = pending || null;
     if (!pending) {
       pendingCard.classList.add("hidden");
+      pendingCard.classList.remove("pending-draft");
       pendingRows.replaceChildren();
       return;
     }
     pendingCard.classList.remove("hidden");
-    $("pendingTitle").textContent = `共 ${pending.count} 项，尚未写入数据库`;
+    pendingCard.classList.toggle("pending-draft", !!pending.draft);
+    $("pendingTitle").textContent = pending.draft
+      ? `共 ${pending.count} 项，待补全后创建`
+      : `共 ${pending.count} 项，尚未写入数据库`;
     $("pendingPlanId").textContent = `plan ${pending.plan_id}`;
+    $("pendingNote").textContent = pending.draft
+      ? "该计划缺少截止日期或优先级。请在下方补全；只有点击“确认创建”后才会写入数据库。"
+      : "请核对标题、课程、截止日期与优先级；日期和优先级可直接在下方修改。只有点击“确认创建”后才会写入数据库。";
     pendingRows.replaceChildren();
     for (const task of pending.tasks || []) {
       const tr = h("tr");
-      tr.append(
-        h("td", "", task.title),
-        h("td", "", task.course),
-        h("td", "mono", task.due_at),
-        h("td", "", priorityLabel(task.priority))
-      );
+      tr.dataset.title = task.title;
+      tr.dataset.course = task.course;
+
+      const dateCell = h("td");
+      const dateInput = document.createElement("input");
+      dateInput.type = "date";
+      dateInput.className = "pending-date";
+      dateInput.value = task.due_at || "";
+      dateInput.required = true;
+      dateInput.setAttribute("aria-label", `截止日期：${task.title}`);
+      dateCell.append(dateInput);
+
+      const priorityCell = h("td");
+      const prioritySelect = document.createElement("select");
+      prioritySelect.className = "pending-priority";
+      prioritySelect.required = true;
+      prioritySelect.setAttribute("aria-label", `优先级：${task.title}`);
+      for (const [value, label] of [["", "请选择"], ["high", "高"], ["normal", "中"], ["low", "低"]]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        prioritySelect.append(option);
+      }
+      prioritySelect.value = task.priority || "";
+      priorityCell.append(prioritySelect);
+
+      tr.append(h("td", "", task.title), h("td", "", task.course), dateCell, priorityCell);
       pendingRows.append(tr);
     }
     pendingCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function collectPendingTasks() {
+    const rows = [...pendingRows.querySelectorAll("tr")];
+    const tasks = [];
+    for (const row of rows) {
+      const dateInput = row.querySelector(".pending-date");
+      const prioritySelect = row.querySelector(".pending-priority");
+      if (!dateInput?.value || !prioritySelect?.value) {
+        (dateInput?.value ? prioritySelect : dateInput)?.focus();
+        toast("请补全每一项的截止日期和优先级后再确认。", "warn");
+        return null;
+      }
+      tasks.push({
+        title: row.dataset.title,
+        course: row.dataset.course,
+        due_at: dateInput.value,
+        priority: prioritySelect.value,
+      });
+    }
+    return tasks.length ? tasks : null;
   }
 
   function renderResult(result) {
@@ -470,11 +550,15 @@
   async function confirmPlan(approve) {
     if (state.busy || !state.pending) return;
     const planId = state.pending.plan_id;
+    const tasks = approve ? collectPendingTasks() : null;
+    if (approve && !tasks) return;
     setBusy(true);
     try {
+      const payload = { plan_id: planId, approve };
+      if (approve) payload.tasks = tasks;
       const data = await api("/api/confirm", {
         method: "POST",
-        body: JSON.stringify({ plan_id: planId, approve }),
+        body: JSON.stringify(payload),
       });
       if (data.result) renderResult(data.result);
       if (!data.ok) toast(data.result?.reply || "操作未完成", "error");
@@ -575,6 +659,71 @@
     }
   }
 
+  // ---------- 新建待办表单 / 待确认卡片补全 ----------
+  const taskDialog = $("taskDialog");
+  const taskForm = $("taskForm");
+  const taskMessage = $("taskMessage");
+
+  function setTaskMessage(text, tone = "info") {
+    taskMessage.textContent = text;
+    taskMessage.className = `task-message task-message-${tone}`;
+  }
+
+  function openTaskDialog(prefill = {}) {
+    if (taskDialog.open) return;
+    taskForm.reset();
+    $("taskTitleInput").value = prefill.title || "";
+    $("taskCourseInput").value = prefill.course || "";
+    $("taskDueInput").value = prefill.due_at || "";
+    $("taskPriorityInput").value = ["high", "normal", "low"].includes(prefill.priority)
+      ? prefill.priority
+      : "";
+    taskMessage.textContent = "";
+    taskMessage.className = "task-message hidden";
+    if (typeof taskDialog.showModal === "function") taskDialog.showModal();
+    else taskDialog.setAttribute("open", "");
+    setTimeout(() => $("taskTitleInput").focus(), 0);
+  }
+
+  function closeTaskDialog() {
+    if (typeof taskDialog.close === "function") taskDialog.close();
+    else taskDialog.removeAttribute("open");
+  }
+
+  async function submitTaskForm(event) {
+    event.preventDefault();
+    if (!taskForm.reportValidity()) return;
+    const payload = {
+      title: $("taskTitleInput").value.trim(),
+      course: $("taskCourseInput").value.trim(),
+      due_at: $("taskDueInput").value,
+      priority: $("taskPriorityInput").value,
+    };
+    const submit = $("taskSubmit");
+    submit.disabled = true;
+    submit.textContent = "生成中…";
+    try {
+      const data = await api("/api/tasks/draft", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      closeTaskDialog();
+      addSystemMessage(
+        `已通过表单提交待办：${payload.title} · ${payload.course}` +
+          (payload.due_at ? ` · ${payload.due_at}` : " · 截止日期待补全") +
+          (payload.priority ? "" : " · 优先级待补全")
+      );
+      renderResult(data.result);
+      await loadHealth(false);
+      await loadTrace();
+    } catch (error) {
+      setTaskMessage(`生成失败：${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "生成待确认";
+    }
+  }
+
   // ---------- 运行配置面板：读写 config.json（不接触 .env） ----------
   const configDialog = $("configDialog");
   const configForm = $("configForm");
@@ -665,6 +814,13 @@
   cancelBtn.addEventListener("click", () => confirmPlan(false));
   $("resetBtn").addEventListener("click", resetSession);
   $("refreshTrace").addEventListener("click", loadTrace);
+  $("newTaskBtn").addEventListener("click", () => openTaskDialog());
+  $("taskClose").addEventListener("click", closeTaskDialog);
+  $("taskCancel").addEventListener("click", closeTaskDialog);
+  taskForm.addEventListener("submit", submitTaskForm);
+  taskDialog.addEventListener("click", (event) => {
+    if (event.target === taskDialog) closeTaskDialog();
+  });
   $("configBtn").addEventListener("click", openConfig);
   $("configClose").addEventListener("click", closeConfig);
   $("configCancel").addEventListener("click", closeConfig);
@@ -675,6 +831,10 @@
 
   document.querySelectorAll(".example").forEach((button) => {
     button.addEventListener("click", () => {
+      if (button.dataset.action === "new-task") {
+        openTaskDialog();
+        return;
+      }
       input.value = button.dataset.prompt || "";
       input.focus();
     });

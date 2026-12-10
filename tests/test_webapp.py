@@ -153,6 +153,116 @@ class ChatTests(WebAppTestBase):
         self.assertIn("你好，世界", response.get_data(as_text=True))
 
 
+class ManualTaskApiTests(WebAppTestBase):
+    DRAFT = {"title": "复习线性代数", "course": "线性代数"}
+    FILLED = {
+        "title": "复习线性代数",
+        "course": "线性代数",
+        "due_at": "2026-11-13",
+        "priority": "normal",
+    }
+
+    def test_draft_task_returns_pending_without_write(self):
+        client, _ = self.make_client([])
+        response = client.post("/api/tasks/draft", json=TASK)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data["ok"])
+        pending = data["result"]["pending"]
+        self.assertEqual(pending["source"], "manual_form")
+        self.assertFalse(pending["draft"])
+        self.assertEqual(pending["count"], 1)
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_draft_task_can_omit_due_and_priority(self):
+        client, _ = self.make_client([])
+        response = client.post("/api/tasks/draft", json=self.DRAFT)
+        self.assertEqual(response.status_code, 200)
+        pending = response.get_json()["result"]["pending"]
+        self.assertTrue(pending["draft"])
+        self.assertEqual(pending["tasks"][0]["due_at"], "")
+        self.assertEqual(pending["tasks"][0]["priority"], "")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_confirm_draft_with_filled_tasks_writes(self):
+        responses = [
+            tool_response([tool_call("create_task", self.FILLED)]),
+            text_response("已创建任务。"),
+        ]
+        client, _ = self.make_client(responses)
+        draft = client.post("/api/tasks/draft", json=self.DRAFT).get_json()["result"]
+        response = client.post(
+            "/api/confirm",
+            json={"plan_id": draft["plan_id"], "approve": True, "tasks": [self.FILLED]},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(payload["result"]["writes"]), 1)
+        self.assertEqual(self.store.counts()["tasks"], 4)
+
+    def test_confirm_draft_without_tasks_is_rejected(self):
+        client, _ = self.make_client([])
+        draft = client.post("/api/tasks/draft", json=self.DRAFT).get_json()["result"]
+        response = client.post(
+            "/api/confirm",
+            json={"plan_id": draft["plan_id"], "approve": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "draft_incomplete")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_confirm_edits_normal_pending_task(self):
+        edited = dict(TASK, due_at="2026-11-14", priority="low")
+        responses = [
+            tool_response([tool_call("create_task", edited)]),
+            text_response("已创建任务。"),
+        ]
+        client, _ = self.make_client(responses)
+        pending = client.post("/api/tasks/draft", json=TASK).get_json()["result"]
+        response = client.post(
+            "/api/confirm",
+            json={"plan_id": pending["plan_id"], "approve": True, "tasks": [edited]},
+        )
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["result"]["writes"][0]["due_at"], "2026-11-14")
+        self.assertEqual(payload["result"]["writes"][0]["priority"], "low")
+        self.assertEqual(self.store.counts()["tasks"], 4)
+
+    def test_invalid_draft_task_rejected(self):
+        client, _ = self.make_client([])
+        response = client.post("/api/tasks/draft", json={"course": "线性代数"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"]["code"], "invalid_task")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_confirm_rejects_non_array_tasks(self):
+        client, _ = self.make_client([])
+        draft = client.post("/api/tasks/draft", json=TASK).get_json()["result"]
+        response = client.post(
+            "/api/confirm",
+            json={"plan_id": draft["plan_id"], "approve": True, "tasks": "bad"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"]["code"], "bad_request")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+    def test_cancel_manual_pending_does_not_write(self):
+        client, _ = self.make_client([])
+        draft = client.post("/api/tasks/draft", json=self.DRAFT).get_json()["result"]
+        response = client.post(
+            "/api/confirm",
+            json={"plan_id": draft["plan_id"], "approve": False},
+        )
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "cancelled")
+        self.assertEqual(self.store.counts()["tasks"], 3)
+
+
 class ConfigApiTests(WebAppTestBase):
     def setUp(self):
         super().setUp()

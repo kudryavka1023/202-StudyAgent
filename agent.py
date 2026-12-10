@@ -17,7 +17,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
 
 from config import Settings
 from model import ModelAdapter, ModelError, ModelTimeoutError
@@ -31,6 +31,7 @@ from tools import (
     normalize_task,
     plan_id_for_hashes,
     validate_args,
+    validate_draft_task,
 )
 from trace import TraceLogger
 
@@ -61,12 +62,14 @@ class PendingPlan:
     plan_id: str
     tasks: list[dict[str, str]]
     hashes: set[str]
-    source: str  # tool_rejection | plan_block
+    source: str  # tool_rejection | plan_block | manual_form
+    draft: bool = False  # 待补全（缺截止日期/优先级），只能经 UI 补全后确认
 
     def public(self) -> dict[str, Any]:
         return {
             "plan_id": self.plan_id,
             "source": self.source,
+            "draft": self.draft,
             "count": len(self.tasks),
             "tasks": [dict(task) for task in self.tasks],
         }
@@ -145,7 +148,69 @@ class Agent:
             "confirmed_tasks": [dict(task) for task in self.session.confirmed_tasks],
         }
 
-    def confirm_plan(self, plan_id: str, approve: bool) -> TurnResult:
+    def create_pending_task(self, task: Mapping[str, Any], source: str = "manual_form") -> TurnResult:
+        """由 Web 表单生成待确认任务；不调用模型、不写库。
+
+        允许缺少截止日期/优先级，生成 draft 卡片交给用户在页面补全。
+        """
+        try:
+            draft = validate_draft_task(task)
+        except ToolError as exc:
+            return TurnResult(
+                reply=exc.message,
+                status="bad_request",
+                session_id=self.session.session_id,
+            )
+
+        complete = bool(draft["due_at"] and draft["priority"])
+        if complete:
+            try:
+                normalized = normalize_task(validate_args("create_task", draft))
+            except ToolError as exc:
+                return TurnResult(
+                    reply=exc.message,
+                    status="bad_request",
+                    session_id=self.session.session_id,
+                )
+        else:
+            normalized = dict(draft)
+
+        old_plan_id = self.session.pending.plan_id if self.session.pending else None
+        self._register_pending([normalized], source, merge=False, draft=not complete)
+        pending = self.session.pending
+        if pending is None:
+            return TurnResult(
+                reply="该任务已在待确认或已确认集合中，未重复生成计划。",
+                status="ok",
+                session_id=self.session.session_id,
+            )
+        if old_plan_id and old_plan_id != pending.plan_id:
+            self.trace.log_confirmation(
+                "PENDING_REPLACED",
+                plan_id=pending.plan_id,
+                source=source,
+                detail=f"old={old_plan_id}",
+            )
+
+        reply = (
+            "已生成待补全任务。请选择截止日期和优先级，然后点击“确认创建”。"
+            if not complete
+            else "已生成待确认任务，请核对后点击“确认创建”。"
+        )
+        return TurnResult(
+            reply=reply,
+            status="confirmation_required" if complete else "draft_incomplete",
+            pending=pending.public(),
+            plan_id=pending.plan_id,
+            session_id=self.session.session_id,
+        )
+
+    def confirm_plan(
+        self,
+        plan_id: str,
+        approve: bool,
+        tasks: list[dict[str, Any]] | None = None,
+    ) -> TurnResult:
         plan = self.session.pending
         if plan is None:
             return TurnResult(
@@ -174,6 +239,72 @@ class Agent:
             return TurnResult(
                 reply="已取消，未写入任何任务。",
                 status="cancelled",
+                session_id=self.session.session_id,
+            )
+
+        if tasks is not None:
+            if not isinstance(tasks, list) or not tasks:
+                return TurnResult(
+                    reply="待写入任务不能为空。",
+                    status="bad_request",
+                    pending=plan.public(),
+                    plan_id=plan.plan_id,
+                    session_id=self.session.session_id,
+                )
+            if len(tasks) != len(plan.tasks):
+                return TurnResult(
+                    reply="补全后的任务数量必须与待确认计划一致。",
+                    status="bad_request",
+                    pending=plan.public(),
+                    plan_id=plan.plan_id,
+                    session_id=self.session.session_id,
+                )
+            normalized_tasks: list[dict[str, str]] = []
+            for item in tasks:
+                try:
+                    normalized_tasks.append(normalize_task(validate_args("create_task", item)))
+                except ToolError as exc:
+                    return TurnResult(
+                        reply=f"任务信息不完整：{exc.message}",
+                        status="bad_request",
+                        pending=plan.public(),
+                        plan_id=plan.plan_id,
+                        session_id=self.session.session_id,
+                    )
+            for original, updated in zip(plan.tasks, normalized_tasks):
+                if original["title"] != updated["title"] or original["course"] != updated["course"]:
+                    return TurnResult(
+                        reply="确认卡片只允许修改截止日期和优先级；标题/课程请取消后重新创建。",
+                        status="bad_request",
+                        pending=plan.public(),
+                        plan_id=plan.plan_id,
+                        session_id=self.session.session_id,
+                    )
+            hashes = [content_hash(task) for task in normalized_tasks]
+            if len(set(hashes)) != len(hashes):
+                return TurnResult(
+                    reply="补全后的任务存在重复内容，请修改后再确认。",
+                    status="bad_request",
+                    pending=plan.public(),
+                    plan_id=plan.plan_id,
+                    session_id=self.session.session_id,
+                )
+            old_plan_id = plan.plan_id
+            self._replace_pending_tasks(plan, normalized_tasks)
+            plan = self.session.pending
+            assert plan is not None
+            self.trace.log_confirmation(
+                "PLAN_EDITED",
+                plan_id=plan.plan_id,
+                source=plan.source,
+                detail=f"old={old_plan_id}",
+            )
+        elif plan.draft:
+            return TurnResult(
+                reply="请先在待确认卡片中选择截止日期和优先级。",
+                status="draft_incomplete",
+                pending=plan.public(),
+                plan_id=plan.plan_id,
                 session_id=self.session.session_id,
             )
 
@@ -213,6 +344,15 @@ class Agent:
         session.messages.append({"role": "user", "content": text})
 
         confirm_event = self._update_confirmation(text)
+        if confirm_event == "draft_incomplete":
+            pending = session.pending
+            return TurnResult(
+                reply="当前计划缺少截止日期或优先级，不能直接确认。请在待确认卡片中补全后再点击“确认创建”。",
+                status="draft_incomplete",
+                pending=pending.public() if pending else None,
+                plan_id=pending.plan_id if pending else None,
+                session_id=session.session_id,
+            )
         extra_note: str | None = None
         suppress_pending = False
         status = "ok"
@@ -428,6 +568,15 @@ class Agent:
         plan = session.pending
         match = PLAN_ID_RE.search(re.sub(r"\s+", "", text.lower()))
 
+        if plan is not None and plan.draft and intent == "affirm":
+            self.trace.log_confirmation(
+                "DRAFT_INCOMPLETE",
+                plan_id=plan.plan_id,
+                source=plan.source,
+                detail="待补全计划不能用文本确认",
+            )
+            return "draft_incomplete"
+
         if intent == "deny":
             if plan is not None or session.confirmed_hashes:
                 session.pending = None
@@ -469,7 +618,14 @@ class Agent:
         self.trace.log_confirmation("FALLBACK_NO_PENDING", detail=text[:200])
         return "fallback"
 
-    def _register_pending(self, tasks: list[dict[str, str]], source: str, *, merge: bool) -> None:
+    def _register_pending(
+        self,
+        tasks: list[dict[str, str]],
+        source: str,
+        *,
+        merge: bool,
+        draft: bool = False,
+    ) -> None:
         if not tasks:
             return
         new_tasks: list[dict[str, str]] = []
@@ -485,6 +641,7 @@ class Agent:
         if merge and session.pending is not None:
             combined = list(session.pending.tasks) + new_tasks
             source = session.pending.source
+            draft = draft or session.pending.draft
         else:
             combined = new_tasks
 
@@ -520,9 +677,40 @@ class Agent:
             )
 
         plan_id = plan_id_for_hashes(hashes)
-        session.pending = PendingPlan(plan_id=plan_id, tasks=deduped, hashes=hashes, source=source)
+        session.pending = PendingPlan(
+            plan_id=plan_id,
+            tasks=deduped,
+            hashes=hashes,
+            source=source,
+            draft=draft,
+        )
         self.trace.log_confirmation(
-            "PENDING", plan_id=plan_id, source=source, count=len(deduped), detail="待用户确认"
+            "PENDING",
+            plan_id=plan_id,
+            source=source,
+            count=len(deduped),
+            detail="待用户补全" if draft else "待用户确认",
+        )
+
+    def _replace_pending_tasks(self, plan: PendingPlan, tasks: list[dict[str, str]]) -> None:
+        """用用户在确认卡片中补全/修改后的任务替换计划（仍不写库）。"""
+        hashes = {content_hash(task) for task in tasks}
+        if self.session.confirmed_hashes:
+            cleared = len(self.session.confirmed_hashes)
+            self.trace.log_confirmation(
+                "CONFIRMED_CLEARED",
+                source=plan.source,
+                count=cleared,
+                detail="确认卡片内容变化，旧确认失效（BR-02）。",
+            )
+        self.session.confirmed_hashes.clear()
+        self.session.confirmed_tasks.clear()
+        self.session.pending = PendingPlan(
+            plan_id=plan_id_for_hashes(hashes),
+            tasks=[dict(task) for task in tasks],
+            hashes=hashes,
+            source=plan.source,
+            draft=False,
         )
 
     # ---------- 计划块解析 ----------
@@ -562,10 +750,17 @@ class Agent:
 
         if self.session.pending is not None:
             pending = self.session.pending
-            state = (
-                f"当前有 1 个待确认计划（plan_id={pending.plan_id}，共 {len(pending.tasks)} 项）。"
-                "用户尚未确认，禁止调用 create_task；等待用户明确确认。"
-            )
+            if pending.draft:
+                state = (
+                    f"当前有 1 个待补全计划（plan_id={pending.plan_id}，共 {len(pending.tasks)} 项），"
+                    "缺少截止日期或优先级。用户需要在网页确认卡片中补全；"
+                    "禁止调用 create_task，也不要重复追问日期/优先级。"
+                )
+            else:
+                state = (
+                    f"当前有 1 个待确认计划（plan_id={pending.plan_id}，共 {len(pending.tasks)} 项）。"
+                    "用户尚未确认，禁止调用 create_task；等待用户明确确认。"
+                )
         elif self.session.confirmed_tasks:
             lines = "\n".join(
                 json.dumps(task, ensure_ascii=False) for task in self.session.confirmed_tasks

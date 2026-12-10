@@ -14,6 +14,7 @@ from tools import (
     normalize_task,
     plan_id_for_hashes,
     validate_args,
+    validate_draft_task,
 )
 
 
@@ -112,6 +113,45 @@ class ValidationTests(unittest.TestCase):
     def test_normalize_task(self):
         args = {"title": "A", "course": "B", "due_at": "2026-11-10", "priority": "low"}
         self.assertEqual(normalize_task(args), args)
+
+
+class DraftValidationTests(unittest.TestCase):
+    def test_minimal_draft_allows_missing_due_and_priority(self):
+        data = validate_draft_task({"title": "复习线性代数", "course": "线性代数"})
+        self.assertEqual(
+            data,
+            {"title": "复习线性代数", "course": "线性代数", "due_at": "", "priority": ""},
+        )
+
+    def test_draft_normalizes_provided_values(self):
+        data = validate_draft_task(
+            {"title": " 复习线性代数 ", "course": " 线性代数 ", "due_at": "2026-11-13", "priority": "high"}
+        )
+        self.assertEqual(data["title"], "复习线性代数")
+        self.assertEqual(data["course"], "线性代数")
+        self.assertEqual(data["due_at"], "2026-11-13")
+        self.assertEqual(data["priority"], "high")
+
+    def test_draft_requires_title_and_course(self):
+        for payload in ({"course": "线性代数"}, {"title": "复习"}, {}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(Exception) as ctx:
+                    validate_draft_task(payload)
+                self.assertEqual(ctx.exception.code, "missing_field")
+
+    def test_draft_rejects_empty_or_invalid_values(self):
+        cases = [
+            ({"title": " ", "course": "线性代数"}, "empty_value"),
+            ({"title": "复习", "course": "  "}, "empty_value"),
+            ({"title": "复习", "course": "线性代数", "due_at": "2026-02-30"}, "invalid_date"),
+            ({"title": "复习", "course": "线性代数", "priority": "urgent"}, "invalid_enum"),
+            ({"title": "复习", "course": "线性代数", "confirmed": True}, "unknown_field"),
+        ]
+        for payload, code in cases:
+            with self.subTest(payload=payload):
+                with self.assertRaises(Exception) as ctx:
+                    validate_draft_task(payload)
+                self.assertEqual(ctx.exception.code, code)
 
 
 class ExecuteToolTests(unittest.TestCase):

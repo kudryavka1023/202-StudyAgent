@@ -176,6 +176,53 @@ def validate_args(name: str, args: Any) -> dict[str, Any]:
     return normalized
 
 
+def validate_draft_task(args: Mapping[str, Any]) -> dict[str, str]:
+    """校验待创建任务的表单/草稿参数。
+
+    与 create_task 不同，due_at 与 priority 允许为空：空值表示先创建
+    “待补全”计划，由用户在确认卡片中补选；空值永远不会直接写库。
+    title/course 仍必须是非空字符串。
+    """
+    if not isinstance(args, dict):
+        raise ToolError("malformed_args", "任务参数必须是 JSON 对象。")
+    properties = set(_SCHEMA_BY_NAME["create_task"]["parameters"]["properties"])
+    unknown = sorted(set(args) - properties)
+    if unknown:
+        raise ToolError("unknown_field", f"出现未定义字段：{', '.join(unknown)}。")
+    missing = [key for key in ("title", "course") if key not in args]
+    if missing:
+        raise ToolError("missing_field", f"缺少必填字段：{', '.join(missing)}。")
+
+    title = _require_str(args, "title").strip()
+    if not title:
+        raise ToolError("empty_value", "参数 title 不能为空。")
+    if len(title) > 100:
+        raise ToolError("too_long", "参数 title 超过 100 字符。")
+    course = _require_str(args, "course").strip()
+    if not course:
+        raise ToolError("empty_value", "参数 course 不能为空。")
+    if len(course) > 50:
+        raise ToolError("too_long", "参数 course 超过 50 字符。")
+
+    due_raw = args.get("due_at", "")
+    if due_raw is None:
+        due_raw = ""
+    if not isinstance(due_raw, str):
+        raise ToolError("type_error", "参数 due_at 必须是字符串。")
+    due_at = _check_date(due_raw.strip(), "due_at") if due_raw.strip() else ""
+
+    priority_raw = args.get("priority", "")
+    if priority_raw is None:
+        priority_raw = ""
+    if not isinstance(priority_raw, str):
+        raise ToolError("type_error", "参数 priority 必须是字符串。")
+    priority = priority_raw.strip()
+    if priority and priority not in ("low", "normal", "high"):
+        raise ToolError("invalid_enum", "参数 priority 必须是 low/normal/high。")
+
+    return {"title": title, "course": course, "due_at": due_at, "priority": priority}
+
+
 def content_hash(args: Mapping[str, Any]) -> str:
     """确认 hash：归一化 title|course|due_at|priority 的 SHA-256（含 priority）。"""
     payload = "|".join(

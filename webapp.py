@@ -3,7 +3,8 @@
 接口（架构设计 §3）：
 - GET  /                 聊天页
 - POST /api/chat          {"message": "..."} -> TurnResult
-- POST /api/confirm       {"plan_id": "...", "approve": true|false} -> TurnResult
+- POST /api/tasks/draft   手动表单 -> 待确认计划（不写库）
+- POST /api/confirm       {"plan_id": "...", "approve": true|false, "tasks"?: [...]} -> TurnResult
 - POST /api/reset         清空会话（不删数据库）
 - GET  /api/trace?limit=  最近轨迹
 - GET  /api/health        基准日/预算/模型配置/计数
@@ -244,6 +245,21 @@ def create_app(
             }
         )
 
+    @app.post("/api/tasks/draft")
+    def draft_task():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _json_error("bad_request", "请求体必须是 JSON 对象。")
+        try:
+            with lock:
+                result = agent.create_pending_task(data, source="manual_form")
+        except Exception as exc:
+            app.logger.exception("draft task failed")
+            return _json_error("internal_error", f"服务内部错误：{type(exc).__name__}", 500)
+        if result.status == "bad_request":
+            return _json_error("invalid_task", result.reply)
+        return jsonify({"ok": True, "result": result.to_dict()})
+
     @app.post("/api/chat")
     def chat():
         data = request.get_json(silent=True)
@@ -269,19 +285,24 @@ def create_app(
             return _json_error("bad_request", "请求体必须是 JSON 对象。")
         plan_id = data.get("plan_id")
         approve = data.get("approve")
+        tasks = data.get("tasks")
         if not isinstance(plan_id, str) or not plan_id:
             return _json_error("bad_request", "plan_id 不能为空。")
         if not isinstance(approve, bool):
             return _json_error("bad_request", "approve 必须是布尔值。")
+        if tasks is not None and (
+            not isinstance(tasks, list) or not all(isinstance(item, dict) for item in tasks)
+        ):
+            return _json_error("bad_request", "tasks 必须是任务对象数组。")
         try:
             with lock:
-                result = agent.confirm_plan(plan_id, approve)
+                result = agent.confirm_plan(plan_id, approve, tasks=tasks)
         except Exception as exc:
             app.logger.exception("confirm failed")
             return _json_error("internal_error", f"服务内部错误：{type(exc).__name__}", 500)
         return jsonify(
             {
-                "ok": result.status not in ("no_pending", "plan_mismatch"),
+                "ok": result.status not in ("no_pending", "plan_mismatch", "bad_request", "draft_incomplete"),
                 "result": result.to_dict(),
             }
         )
