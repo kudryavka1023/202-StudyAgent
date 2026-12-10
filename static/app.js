@@ -374,6 +374,36 @@
     return addDays(base, 7);
   }
 
+  const TASK_FIELD_STOP =
+    /(?=[；;。]|课程\s*[：:是]|截止日期\s*[：:]|截止日\s*[：:]|优先级\s*[：:]|供你确认|请你确认|请确认|待你确认|等待你确认|确认后(?:才|再)?(?:会)?(?:写入|创建)|是否创建|需要我创建|要我创建|如需创建)/;
+
+  function cleanTaskField(value) {
+    let text = String(value || "")
+      .replace(/\*\*/g, "")
+      .replace(/^[\s:：\-•·]+/, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[；;，,。.、\s]+$/, "");
+    const opens = () => (text.match(/[（(]/g) || []).length;
+    const closes = () => (text.match(/[）)]/g) || []).length;
+    // 只去掉不配对的尾部括号，保留“复习（第一章）”这类正常标题。
+    while (/[）)]$/.test(text) && opens() < closes()) {
+      text = text.slice(0, -1).replace(/[；;，,。.、\s]+$/, "").trim();
+    }
+    while (/[（(]$/.test(text) && opens() > closes()) {
+      text = text.slice(0, -1).replace(/[；;，,。.、\s]+$/, "").trim();
+    }
+    return text;
+  }
+
+  function taskField(reply, label) {
+    const match = String(reply || "")
+      .replace(/\*\*/g, "")
+      .match(new RegExp(`${label}[：:]\\s*([^\\n]+)`));
+    if (!match) return "";
+    return cleanTaskField(match[1].split(TASK_FIELD_STOP)[0]);
+  }
+
   function extractUserTaskHints(text) {
     const source = String(text || "");
     const title = source.match(/(?:待办|任务)[：:]\s*([^，。,；;\n]+)/)?.[1]?.trim() || "";
@@ -389,21 +419,18 @@
   }
 
   function parseTaskDraft(reply, userText = "") {
-    const grab = (label) => {
-      const match = String(reply || "").match(new RegExp(`${label}[：:]\\s*([^\\n]+)`));
-      return match ? match[1].replace(/\*\*/g, "").trim() : "";
-    };
+    const source = String(reply || "");
     const hints = extractUserTaskHints(userText);
-    const dueText = `${grab("截止日期")} ${grab("截止日")}`;
+    const dueText = `${taskField(source, "截止日期")} ${taskField(source, "截止日")}`;
     const dueMatch = dueText.match(/20\d{2}-\d{2}-\d{2}/);
-    const priorityRaw = grab("优先级").toLowerCase();
+    const priorityRaw = taskField(source, "优先级").toLowerCase();
     let priority = "";
     if (priorityRaw.includes("high") || priorityRaw.includes("高")) priority = "high";
     else if (priorityRaw.includes("normal") || priorityRaw.includes("中") || priorityRaw.includes("正常")) priority = "normal";
     else if (priorityRaw.includes("low") || priorityRaw.includes("低")) priority = "low";
     return {
-      title: grab("标题") || hints.title || "新待办",
-      course: grab("课程") || hints.course || "未分类",
+      title: taskField(source, "标题") || hints.title || "新待办",
+      course: taskField(source, "课程") || hints.course || "未分类",
       due_at: dueMatch ? dueMatch[0] : "",
       priority: priority || "normal",
     };
