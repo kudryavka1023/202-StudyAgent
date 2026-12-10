@@ -1,1 +1,7 @@
-{"test_base_date": "2026-11-06", "max_model_steps": 6, "max_tool_calls": 16, "max_session_turns": 12, "model_timeout_seconds": 30}
+{
+  "test_base_date": "2026-11-06",
+  "max_model_steps": 6,
+  "max_tool_calls": 16,
+  "max_session_turns": 12,
+  "model_timeout_seconds": 30
+}
