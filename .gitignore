@@ -43,3 +43,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ===== 大体积媒体文件（不入仓库，避免超过 GitHub 100MB 限制）=====
+*.mp4
+*.7z
