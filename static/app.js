@@ -16,7 +16,7 @@
     draft_incomplete: { label: "待补全", tone: "warn" },
   };
 
-  const state = { pending: null, busy: false, taskPrefill: null };
+  const state = { pending: null, busy: false, baseDate: null, lastUserText: "" };
   const $ = (id) => document.getElementById(id);
   const messages = $("messages");
   const input = $("input");
@@ -342,6 +342,7 @@
   }
 
   function addUserMessage(text) {
+    state.lastUserText = text;
     const article = h("article", "message message-user");
     const head = h("div", "message-head");
     head.append(h("span", "message-author", "你"), h("span", "message-time", timeLabel(new Date().toISOString())));
@@ -358,27 +359,54 @@
     scrollToBottom();
   }
 
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function addDays(isoDate, days) {
+    const date = new Date(`${isoDate}T00:00:00`);
+    date.setDate(date.getDate() + days);
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  }
+
+  function defaultDueDate() {
+    const base = state.baseDate || new Date().toISOString().slice(0, 10);
+    return addDays(base, 7);
+  }
+
+  function extractUserTaskHints(text) {
+    const source = String(text || "");
+    const title = source.match(/(?:待办|任务)[：:]\s*([^，。,；;\n]+)/)?.[1]?.trim() || "";
+    const course = source.match(/(?:课程是|课程[：:])\s*([^，。,；;\n]+)/)?.[1]?.trim() || "";
+    return { title, course };
+  }
+
   function looksLikeTaskClarification(result) {
     if (!result || result.pending || (result.writes && result.writes.length)) return false;
     const reply = String(result.reply || "");
-    return (
-      /(截止日期|截止日|什么时候|哪天)/.test(reply) &&
-      /优先级/.test(reply) &&
-      /(创建|待办|任务)/.test(reply)
-    );
+    const asksForTaskInfo = /(要创建|创建待办|创建任务|还差|补充|待办信息|任务信息)/.test(reply);
+    return asksForTaskInfo && /(截止日期|截止日|什么时候|哪天)/.test(reply);
   }
 
-  function parseTaskDraft(reply) {
+  function parseTaskDraft(reply, userText = "") {
     const grab = (label) => {
       const match = String(reply || "").match(new RegExp(`${label}[：:]\\s*([^\\n]+)`));
       return match ? match[1].replace(/\*\*/g, "").trim() : "";
     };
+    const hints = extractUserTaskHints(userText);
+    const dueText = `${grab("截止日期")} ${grab("截止日")}`;
+    const dueMatch = dueText.match(/20\d{2}-\d{2}-\d{2}/);
     const priorityRaw = grab("优先级").toLowerCase();
     let priority = "";
     if (priorityRaw.includes("high") || priorityRaw.includes("高")) priority = "high";
     else if (priorityRaw.includes("normal") || priorityRaw.includes("中") || priorityRaw.includes("正常")) priority = "normal";
     else if (priorityRaw.includes("low") || priorityRaw.includes("低")) priority = "low";
-    return { title: grab("标题"), course: grab("课程"), priority };
+    return {
+      title: grab("标题") || hints.title || "新待办",
+      course: grab("课程") || hints.course || "未分类",
+      due_at: dueMatch ? dueMatch[0] : "",
+      priority: priority || "normal",
+    };
   }
 
   function addAssistantMessage(result) {
@@ -398,7 +426,7 @@
     if (looksLikeTaskClarification(result)) {
       const fill = h("button", "ghost-button small fill-task-button", "用表单补全");
       fill.type = "button";
-      fill.addEventListener("click", () => openTaskDialog(parseTaskDraft(result.reply)));
+      fill.addEventListener("click", () => openTaskDialog(parseTaskDraft(result.reply, state.lastUserText)));
       article.append(fill);
     }
 
@@ -574,6 +602,7 @@
   async function loadHealth(showToast = true) {
     try {
       const data = await api("/api/health");
+      state.baseDate = data.base_date;
       $("metaDate").textContent = `基准日 ${data.base_date}（${data.weekday}）`;
       $("metaBudget").textContent = `预算 ${data.budget.max_model_steps} 模型 / ${data.budget.max_tool_calls} 工具`;
       const model = $("metaModel");
@@ -672,12 +701,17 @@
   function openTaskDialog(prefill = {}) {
     if (taskDialog.open) return;
     taskForm.reset();
+    const due = prefill.due_at || defaultDueDate();
+    const priority = ["high", "normal", "low"].includes(prefill.priority)
+      ? prefill.priority
+      : "normal";
     $("taskTitleInput").value = prefill.title || "";
     $("taskCourseInput").value = prefill.course || "";
-    $("taskDueInput").value = prefill.due_at || "";
-    $("taskPriorityInput").value = ["high", "normal", "low"].includes(prefill.priority)
-      ? prefill.priority
-      : "";
+    $("taskDueInput").value = due;
+    $("taskPriorityInput").value = priority;
+    $("taskDefaults").textContent =
+      `已预填：截止日期 ${due}（${prefill.due_at ? "来自当前对话" : "基准日后 7 天"}），` +
+      `优先级 ${priorityLabel(priority)}。可直接修改；清空后提交会生成待补全卡片。`;
     taskMessage.textContent = "";
     taskMessage.className = "task-message hidden";
     if (typeof taskDialog.showModal === "function") taskDialog.showModal();
